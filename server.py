@@ -294,6 +294,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_json({"ok": False, "error": str(e)}, 500)
             return
 
+        # puzzle.json配信（ヒント公開状況表示用）
+        if path == "/puzzle.json":
+            if os.path.exists(PUZZLE_PATH):
+                self.serve_file(PUZZLE_PATH)
+            else:
+                self.send_error(404)
+            return
+
         # アップロード画像配信
         if path.startswith("/uploads/"):
             fname = os.path.basename(path.replace("/uploads/", ""))
@@ -432,7 +440,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     "elapsed": max(0, int(elapsed)),
                     "wrong_attempts": wrongs.get(pl["id"], 0),
                 })
-            # ソート: クリア数(降順) → 最終クリア時刻(昇順) → 開始時刻
+            # ソート: クリア数(多い順) → 所要時間(短い順、未クリア者は最後尾) → 最終クリア時刻 → 登録時刻
+            # ソート: クリア数(多い順) → 最終クリア時刻(先に解き終わった順) → 登録時刻
             rows.sort(key=lambda r: (-r["cleared_count"], r["last_cleared_at"], r["created_at"]))
             for i, r in enumerate(rows, 1):
                 r["rank"] = i
@@ -661,7 +670,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     c.execute("DELETE FROM hints")
                     msg = "ヒント公開状態を初期化しました"
                 elif what == "ranking":
-                    c.executescript("DELETE FROM attempts; DELETE FROM clears; UPDATE players SET finished_at=NULL;")
+                    c.executescript("DELETE FROM attempts; DELETE FROM clears; DELETE FROM events; UPDATE players SET finished_at=NULL;")
                     msg = "解答履歴とランキングを初期化しました"
                 else:
                     self.send_json({"ok": False, "error": "bad what"}, 400); return

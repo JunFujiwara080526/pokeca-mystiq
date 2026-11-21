@@ -1,32 +1,32 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <title>ランキング - 謎解き</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" href="style.css">
-  <style>
-    .big-rank { font-size: 1.6rem; }
-    .leader { background: linear-gradient(135deg, rgba(241,196,15,0.12), transparent); border-color: rgba(241,196,15,0.4); }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ランキング - Mystiq</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.time-col{text-align:right;min-width:110px}
+.finish-time{font-size:1.15rem;font-weight:900;letter-spacing:.5px}
+.time-sub{font-size:.78rem;color:var(--muted);margin-top:2px}
+</style>
 </head>
 <body>
-<div class="app">
-  <header class="masthead">
-    <h1>🏆 正解者ランキング</h1>
-    <div class="sub">クリア数とクリアした時刻で自動集計（5秒ごとに更新）</div>
-  </header>
-  <div class="card" id="myCard" style="display:none;">
-    <div class="small muted">あなたの現在地</div>
-    <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:4px;">
-      <div id="myName" style="font-size:1.3rem; font-weight:900;"></div>
-      <div id="myRank" style="font-size:1.5rem; font-weight:900; color:var(--gold);"></div>
-    </div>
+<div class="shell">
+  <div class="header">
+    <div class="title" style="font-size:1.6rem;">🏆 ランキング</div>
+    <div class="sub">5秒ごとに自動更新されます</div>
+  </div>
+  <div id="myCard" class="card mycard" style="display:none;">
+    <div style="font-size:.9rem; color:var(--muted)">あなたの結果</div>
+    <div id="myName" style="font-size:1.3rem; font-weight:900;"></div>
+    <div id="myRank" style="font-size:1.1rem; color:var(--primary); font-weight:900;"></div>
+    <div id="myTimeSub" class="small muted" style="margin-top:4px;"></div>
   </div>
   <div class="card" style="padding:10px 16px;">
     <div id="list"></div>
   </div>
-  <div class="small muted" style="text-align:center;">同問クリアの場合は「その問を先にクリアした順」で上位になります</div>
+  <div class="small muted" style="text-align:center;">同問クリアの場合は最終クリア時刻（先に解き終わった順）で上位になります</div>
 </div>
 <nav class="nav-bar">
   <a class="nav-btn" href="index.html"><span>❓</span>回答</a>
@@ -54,7 +54,10 @@ async function load() {
           <div class="small muted">${row.cleared_count} / ${d.total_stages} クリア</div>
         </div>
       </div>
-      <div class="rank-stat big-rank">${row.cleared_count > 0 ? fmt(row.elapsed) : "-"}</div>
+      <div class="time-col">
+        <div class="finish-time">${row.cleared_count > 0 ? "🏁 " + fmtTime(row.last_cleared_at) : '<span class="muted" style="font-size:.9rem;">未クリア</span>'}</div>
+        <div class="time-sub">${row.cleared_count > 0 ? "タイム " + fmt(row.elapsed) : "-"}</div>
+      </div>
     `;
     list.appendChild(div);
   });
@@ -64,10 +67,13 @@ async function load() {
       document.getElementById("myCard").style.display = "block";
       document.getElementById("myName").textContent = me.name;
       document.getElementById("myRank").textContent = `第 ${me.rank} 位（${me.cleared_count}/${d.total_stages} クリア）`;
+      document.getElementById("myTimeSub").textContent = me.cleared_count > 0
+        ? `最終クリア ${fmtTime(me.last_cleared_at)} ／ タイム ${fmt(me.elapsed)}` : "";
     }
   }
 }
 function fmt(s){ const m=Math.floor(s/60); return `${m}分${String(s%60).padStart(2,"0")}秒`; }
+function fmtTime(ts){ if(!ts) return "-"; try{ return new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ts*1000)); }catch(e){ const t=new Date(ts*1000); return String(t.getHours()).padStart(2,"0")+":"+String(t.getMinutes()).padStart(2,"0"); } }
 function esc(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
 load(); setInterval(load, 5000);
 </script>

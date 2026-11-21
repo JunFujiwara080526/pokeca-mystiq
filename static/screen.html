@@ -1,91 +1,82 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="UTF-8">
-  <title>実況ボード - 謎解きミッション</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="stylesheet" href="style.css">
-  <style>
-    body { padding: 24px; max-width: 1200px; margin: 0 auto 60px; font-size: 18px; }
-    .screen-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 0 20px; }
-    .screen-title { font-size: 2.2rem; font-weight: 900; }
-    .status-pill { padding: 6px 14px; border-radius: 999px; font-size: 0.95rem; font-weight: 800; }
-    .status-open { background: var(--correct); color: #04210a; }
-    .status-pause { background: var(--wrong); color: #2e0809; }
-    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
-    @media (max-width: 900px){ .grid { grid-template-columns: 1fr; } }
-    .board-row { display: grid; grid-template-columns: 70px 1fr 140px; align-items: center;
-      padding: 14px 18px; border-bottom: 1px solid #21262d; font-size: 1.15rem;  }
-    .board-row.top1 { background: linear-gradient(135deg, rgba(241,196,15,0.18), transparent); font-size: 1.35rem; font-weight: 900; }
-    .board-row.top2 { font-size: 1.25rem; }
-    .board-row.top3 { font-size: 1.2rem; }
-    .big-num { font-size: 2rem; font-weight: 900; }
-    .ticker { background: #0b0f14; border: 1px solid var(--border); border-radius: 12px; padding: 12px; height: 520px; overflow: hidden; display: flex; flex-direction: column-reverse; gap: 6px; }
-    .tick { padding: 10px 12px; border-radius: 8px; font-size: 0.95rem; border-left: 4px solid var(--accent); background: #161b22;  }
-    .tick.clear { border-color: var(--correct); }
-    .tick.all_clear { border-color: var(--gold); background: rgba(241,196,15,0.1); font-weight: 900; }
-    .tick.hint { border-color: var(--gold); }
-    .clock { font-variant-numeric: tabular-nums; font-weight: 900; font-size: 1.8rem; color: var(--gold); }
-    .hint-chip { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.82rem; margin: 2px; }
-    .hint-chip.on { background: rgba(241,196,15,0.25); color: #f9e154; border: 1px solid rgba(241,196,15,0.5); }
-    .hint-chip.off { background: #21262d; color: var(--text-dim); }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>実況ボード - Mystiq</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body{overflow:hidden}
+.screen-wrap{display:grid;grid-template-columns:1.6fr 1fr;gap:20px;padding:20px;height:100vh;box-sizing:border-box}
+.board-col{display:flex;flex-direction:column;gap:12px;min-height:0}
+.right-col{display:flex;flex-direction:column;gap:12px;min-height:0}
+.board{overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:6px}
+.board-row{display:grid;grid-template-columns:52px 1fr 140px;align-items:center;gap:12px;padding:10px 14px;background:#161b22;border:1px solid #21262d;border-radius:10px;font-size:1.15rem}
+.board-row.top1{background:linear-gradient(90deg,#2b200b,#161b22);border-color:#f5c45188}
+.board-row.top2{background:linear-gradient(90deg,#1c2430,#161b22);border-color:#a8c7fa88}
+.board-row.top3{background:linear-gradient(90deg,#241c14,#161b22);border-color:#d4a06d88}
+.big-num{font-size:1.4rem;font-weight:900;color:var(--muted)}
+.ticker{overflow-y:auto;flex:1;display:flex;flex-direction:column-reverse;gap:6px;font-size:.92rem;font-family:monospace}
+.tick{padding:6px 10px;background:#161b22;border-left:3px solid var(--muted);border-radius:4px}
+.tick.clear{border-color:var(--ok);background:#0d2818}
+.tick.all_clear{border-color:var(--gold);background:#2b200b}
+.tick.hint{border-color:var(--primary)}
+.tick.player_join{border-color:var(--muted)}
+.hint-chips{display:flex;flex-wrap:wrap;gap:6px}
+.hint-chip{padding:4px 10px;border-radius:999px;font-size:.78rem;font-weight:700}
+.hint-chip.on{background:#1f3a60;color:#79c0ff;border:1px solid #1f3a60}
+.hint-chip.off{background:#161b22;color:var(--muted);border:1px solid #21262d}
+.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok);margin-right:6px;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+.confetti-canvas{position:fixed;inset:0;pointer-events:none;z-index:99}
+.status-pill{font-size:.85rem;padding:4px 12px;border-radius:999px;font-weight:700}
+.status-open{background:#0d2818;color:var(--ok);border:1px solid #1b4b2c}
+.status-pause{background:#2b200b;color:var(--gold);border:1px solid #5a4310}
+.rank-note{font-size:.82rem;color:var(--muted)}
+</style>
 </head>
 <body>
-  <div class="screen-header">
-    <div>
-      <div class="screen-title" id="title">月例 謎解きミッション</div>
-      <div class="muted" id="subtitle">LIVE LEADERBOARD</div>
-    </div>
-    <div style="text-align:right;">
-      <div class="clock" id="clock">00:00:00</div>
-      <div style="margin-top:6px;"><span id="statusPill" class="status-pill status-open">解答受付中</span></div>
-    </div>
-  </div>
-
-  <div class="card" style="padding:12px 18px; margin-bottom:16px;">
-    <span class="small muted">💡 現在公開中のヒント：</span>
-    <span id="hintChips"></span>
-  </div>
-
-  <div class="grid">
-    <div class="card" style="padding:4px 0;">
-      <div style="padding:14px 18px 6px; display:flex; justify-content:space-between; align-items:baseline;">
-        <h2 style="margin:0;">🏆 順位表（リアルタイム速報）</h2>
-        <span class="small muted" id="cnt">0名参戦</span>
+<canvas id="cf" class="confetti-canvas"></canvas>
+<div class="screen-wrap">
+  <section class="board-col">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span class="live-dot"></span>
+        <span class="title" style="font-size:1.9rem;">実況ボード</span>
       </div>
-      <div id="board"></div>
-    </div>
-    <div>
-      <div class="card" style="padding:14px;">
-        <h2 style="margin-bottom:8px;">⚡ 実況速報</h2>
-        <div class="ticker" id="ticker"></div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <span id="st" class="status-pill status-open">接続中…</span>
+        <span id="cnt" class="small muted">-</span>
       </div>
     </div>
-  </div>
-
-<canvas id="confettiCanvas"></canvas>
-<script src="app.js"></script>
+    <div class="rank-note">順位：クリア問数が多い順 → <b>最終クリア時刻（先に解き終わった順）</b></div>
+    <div id="board" class="board"></div>
+  </section>
+  <section class="right-col">
+    <div class="card" style="padding:14px 16px;">
+      <div style="font-size:1.05rem; font-weight:800; margin-bottom:8px;">💡 ヒント公開状況</div>
+      <div id="hintChips" class="hint-chips"></div>
+    </div>
+    <div class="card" style="padding:14px 16px; flex:1; display:flex; flex-direction:column; min-height:0;">
+      <div style="font-size:1.05rem; font-weight:800; margin-bottom:8px;">⚡ 実況速報</div>
+      <div id="ticker" class="ticker"></div>
+    </div>
+  </section>
+</div>
 <script>
-// screen画面専用：app.jsの演出（confettiBurst）を再利用、独自ポーリング
-let lastEv = 0;
-setInterval(() => {
-  const d = new Date();
-  document.getElementById("clock").textContent = d.toLocaleTimeString("ja-JP");
-}, 250);
-
-async function tick() {
+let lastEv = 0, oldLeader = null, pdCache = null;
+async function refresh() {
   try {
-    const [rr, er, pr] = await Promise.all([fetch("/api/ranking"), fetch("/api/events?since=" + lastEv), fetch("/api/puzzle")]);
-    const d = await rr.json();
-    const ed = await er.json();
-    const pd = await pr.json();
-    document.getElementById("title").textContent = pd.title;
-    const pill = document.getElementById("statusPill");
+    const [rd, ed, pd] = await Promise.all([
+      fetch("/api/ranking").then(r=>r.json()),
+      fetch("/api/events?since=" + lastEv).then(r=>r.json()),
+      fetch("/puzzle.json").then(r=>r.json())
+    ]);
+    const d = rd;
+    const pill = document.getElementById("st");
     pill.textContent = d.competition_started ? "解答受付中" : "一時停止中";
     pill.className = "status-pill " + (d.competition_started ? "status-open" : "status-pause");
     document.getElementById("cnt").textContent = `${d.ranking.length}名参戦`;
-
     const board = document.getElementById("board");
     if (!d.ranking.length) { board.innerHTML = '<div class="muted" style="padding:30px;text-align:center;">参加者の回答を待っています…</div>'; }
     else {
@@ -98,11 +89,13 @@ async function tick() {
             <div>${esc(r.name)} ${r.finished ? "👑" : ""}</div>
             <div class="small muted">${r.cleared_count} / ${d.total_stages} クリア</div>
           </div>
-          <div style="text-align:right; font-weight:900;">${r.cleared_count > 0 ? fmt(r.elapsed) : "-"}</div>
+          <div style="text-align:right;">
+            <div style="font-weight:900;">${r.cleared_count > 0 ? "🏁 " + fmtTime(r.last_cleared_at) : '<span class="muted" style="font-size:.9rem;">未クリア</span>'}</div>
+            <div class="small muted">${r.cleared_count > 0 ? "タイム " + fmt(r.elapsed) : "-"}</div>
+          </div>
         </div>`;
       }).join("");
     }
-
     // ヒント状態
     const chips = [];
     pd.stages.forEach(st => {
@@ -111,27 +104,26 @@ async function tick() {
       });
     });
     document.getElementById("hintChips").innerHTML = chips.join("");
-
     // イベント
     if (ed.events.length) {
       lastEv = ed.server_time;
       const t = document.getElementById("ticker");
       ed.events.forEach(ev => {
-        if (ev.type === "wrong") return; // 不正解は速報に表示しない
+        if (ev.type === "wrong") return;
         const it = document.createElement("div");
         it.className = "tick " + ev.type;
-        const time = new Date(ev.created_at * 1000).toLocaleTimeString("ja-JP");
+        const time = new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ev.created_at * 1000));
         it.innerHTML = `<span class="muted">[${time}]</span> ${esc(ev.message)}`;
         t.appendChild(it);
-        // all_clear
       });
       while (t.children.length > 25) t.removeChild(t.firstChild);
     }
-  } catch(e) {}
+  } catch(e) { console.error(e); }
 }
 function fmt(s){ const m=Math.floor(s/60); return `${m}分${String(s%60).padStart(2,"0")}秒`; }
+function fmtTime(ts){ if(!ts) return "-"; try{ return new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ts*1000)); }catch(e){ const t=new Date(ts*1000); return String(t.getHours()).padStart(2,"0")+":"+String(t.getMinutes()).padStart(2,"0"); } }
 function esc(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
-tick(); setInterval(tick, 2500);
+refresh(); setInterval(refresh, 2500);
 </script>
 </body>
 </html>
