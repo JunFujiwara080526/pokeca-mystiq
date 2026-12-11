@@ -294,14 +294,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_json({"ok": False, "error": str(e)}, 500)
             return
 
-        # puzzle.json配信（ヒント公開状況表示用）
-        if path == "/puzzle.json":
-            if os.path.exists(PUZZLE_PATH):
-                self.serve_file(PUZZLE_PATH)
-            else:
-                self.send_error(404)
-            return
-
         # アップロード画像配信
         if path.startswith("/uploads/"):
             fname = os.path.basename(path.replace("/uploads/", ""))
