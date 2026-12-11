@@ -10,6 +10,13 @@ body{overflow:hidden}
 .screen-wrap{display:grid;grid-template-columns:1.6fr 1fr;gap:20px;padding:20px;height:100vh;box-sizing:border-box}
 .board-col{display:flex;flex-direction:column;gap:12px;min-height:0}
 .right-col{display:flex;flex-direction:column;gap:12px;min-height:0}
+.join-card{padding:12px 16px;text-align:center;flex:0 0 auto}
+.join-title{font-size:1.05rem;font-weight:900;margin-bottom:8px}
+.qr-frame{width:min(100%,250px);aspect-ratio:1/1;margin:0 auto 8px;padding:8px;box-sizing:border-box;background:#fff;border-radius:10px;display:grid;place-items:center}
+.qr-image{display:block;width:100%;height:100%;object-fit:contain}
+.join-caption{font-size:.9rem;font-weight:800}
+.join-sub{font-size:.78rem;color:var(--muted);margin-top:3px}
+.hint-card{padding:12px 16px;flex:0 0 auto}
 .board{overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:6px}
 .board-row{display:grid;grid-template-columns:52px 1fr 140px;align-items:center;gap:12px;padding:10px 14px;background:#161b22;border:1px solid #21262d;border-radius:10px;font-size:1.15rem}
 .board-row.top1{background:linear-gradient(90deg,#2b200b,#161b22);border-color:#f5c45188}
@@ -53,7 +60,15 @@ body{overflow:hidden}
     <div id="board" class="board"></div>
   </section>
   <section class="right-col">
-    <div class="card" style="padding:14px 16px;">
+    <div class="card join-card">
+      <div class="join-title">スマホで参加</div>
+      <div class="qr-frame">
+        <img class="qr-image" src="entry-qr.jpg" alt="参加用QRコード" width="556" height="535" decoding="async">
+      </div>
+      <div class="join-caption">QRコードを読み取って回答</div>
+      <div class="join-sub">スマートフォンのカメラをご利用ください</div>
+    </div>
+    <div class="card hint-card">
       <div style="font-size:1.05rem; font-weight:800; margin-bottom:8px;">💡 ヒント公開状況</div>
       <div id="hintChips" class="hint-chips"></div>
     </div>
@@ -70,7 +85,7 @@ async function refresh() {
     const [rd, ed, pd] = await Promise.all([
       fetch("/api/ranking").then(r=>r.json()),
       fetch("/api/events?since=" + lastEv).then(r=>r.json()),
-      fetch("/puzzle.json").then(r=>r.json())
+      fetch("/api/puzzle").then(r=>r.json())
     ]);
     const d = rd;
     const pill = document.getElementById("st");
