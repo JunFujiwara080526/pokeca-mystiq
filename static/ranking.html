@@ -6,9 +6,8 @@
 <title>ランキング - Mystiq</title>
 <link rel="stylesheet" href="style.css">
 <style>
-.time-col{text-align:right;min-width:110px}
+.finish-col{text-align:right;min-width:145px}
 .finish-time{font-size:1.15rem;font-weight:900;letter-spacing:.5px}
-.time-sub{font-size:.78rem;color:var(--muted);margin-top:2px}
 </style>
 </head>
 <body>
@@ -26,7 +25,7 @@
   <div class="card" style="padding:10px 16px;">
     <div id="list"></div>
   </div>
-  <div class="small muted" style="text-align:center;">同問クリアの場合は最終クリア時刻（先に解き終わった順）で上位になります</div>
+  <div class="small muted" style="text-align:center;">同じクリア数の場合は、最終クリア時刻が早い方が上位です。全問クリア者の最終クリア時刻がゴール時刻です。</div>
 </div>
 <nav class="nav-bar">
   <a class="nav-btn" href="index.html"><span>❓</span>回答</a>
@@ -54,9 +53,8 @@ async function load() {
           <div class="small muted">${row.cleared_count} / ${d.total_stages} クリア</div>
         </div>
       </div>
-      <div class="time-col">
+      <div class="finish-col">
         <div class="finish-time">${row.cleared_count > 0 ? "🏁 " + fmtTime(row.last_cleared_at) : '<span class="muted" style="font-size:.9rem;">未クリア</span>'}</div>
-        <div class="time-sub">${row.cleared_count > 0 ? "タイム " + fmt(row.elapsed) : "-"}</div>
       </div>
     `;
     list.appendChild(div);
@@ -68,11 +66,10 @@ async function load() {
       document.getElementById("myName").textContent = me.name;
       document.getElementById("myRank").textContent = `第 ${me.rank} 位（${me.cleared_count}/${d.total_stages} クリア）`;
       document.getElementById("myTimeSub").textContent = me.cleared_count > 0
-        ? `最終クリア ${fmtTime(me.last_cleared_at)} ／ タイム ${fmt(me.elapsed)}` : "";
+        ? `ゴール時刻 ${fmtTime(me.last_cleared_at)}` : "";
     }
   }
 }
-function fmt(s){ const m=Math.floor(s/60); return `${m}分${String(s%60).padStart(2,"0")}秒`; }
 function fmtTime(ts){ if(!ts) return "-"; try{ return new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ts*1000)); }catch(e){ const t=new Date(ts*1000); return String(t.getHours()).padStart(2,"0")+":"+String(t.getMinutes()).padStart(2,"0"); } }
 function esc(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
 load(); setInterval(load, 5000);

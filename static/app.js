@@ -3,6 +3,7 @@ const API = "";
 let currentPuzzle = null;
 let player = JSON.parse(localStorage.getItem("mystiq_player") || "null");
 let currentStage = null;
+let stageLoadSeq = 0;
 let cdTimer = null;
 let competitionStarted = true;
 let resultRank = "-";
@@ -34,9 +35,10 @@ async function loadPuzzle() {
   competitionStarted = currentPuzzle.competition_started;
 }
 
-async function refreshPlayer() {
+async function refreshPlayer(stageId = null) {
   if (!player) return false;
-  const r = await fetch(API + "/api/player?id=" + encodeURIComponent(player.id));
+  const stageQuery = stageId === null ? "" : "&stage_id=" + encodeURIComponent(stageId);
+  const r = await fetch(API + "/api/player?id=" + encodeURIComponent(player.id) + stageQuery);
   if (!r.ok) return false;
   const data = await r.json();
   player = data.player;
@@ -53,7 +55,7 @@ async function syncStatus() {
     competitionStarted = d.config.competition_started;
     // ヒントが裏で更新された可能性があるためパズル再読込
     await loadPuzzle();
-    if (player) await refreshPlayer();
+    if (player) await refreshPlayer(currentStage ? currentStage.id : null);
     updateUIState();
   } catch(e) {}
 }
@@ -82,16 +84,20 @@ function updateUIState() {
   el("dispProgress").textContent = `${cleared} / ${total} ステージクリア`;
   el("pBar").style.width = (cleared / (total || 1)) * 100 + "%";
 
-  // ステージタブ
+  // クリア済みでない問題は、どれからでも選択できる
   const tabs = el("stageTabs");
   tabs.innerHTML = "";
   currentPuzzle.stages.forEach(st => {
     const b = document.createElement("button");
     const isCleared = prog.cleared_stages.includes(st.id);
-    const isCurrent = prog.current_stage_id === st.id;
+    const isCurrent = currentStage && currentStage.id === st.id && !isCleared;
+    b.type = "button";
     b.className = "stage-tab" + (isCleared ? " cleared" : "") + (isCurrent ? " current" : "");
     b.textContent = (isCleared ? "✓ " : "") + st.name;
+    b.disabled = isCleared;
+    b.setAttribute("aria-pressed", String(Boolean(isCurrent)));
     if (isCleared) b.title = "クリア済み";
+    else b.addEventListener("click", () => showStage(st.id));
     tabs.appendChild(b);
   });
 
@@ -100,18 +106,32 @@ function updateUIState() {
     return;
   }
 
-  showStage(prog.current_stage_id);
+  const selected = currentStage && !prog.cleared_stages.includes(currentStage.id)
+    ? currentStage.id : prog.current_stage_id;
+  if (selected !== null) {
+    const freshStage = currentPuzzle.stages.find(st => st.id === selected);
+    if (!currentStage || currentStage.id !== selected) showStage(selected);
+    else if (freshStage && JSON.stringify(currentStage) !== JSON.stringify(freshStage)) showStage(selected, true);
+  }
 }
 
-function showStage(stageId) {
+async function showStage(stageId, preserveInput = false) {
   const stage = currentPuzzle.stages.find(s => s.id === stageId);
   if (!stage) return;
+  if (player._progress && player._progress.cleared_stages.includes(stageId)) return;
   currentStage = stage;
+  const loadSeq = ++stageLoadSeq;
+  document.querySelectorAll("#stageTabs .stage-tab").forEach((button, i) => {
+    const selected = currentPuzzle.stages[i] && currentPuzzle.stages[i].id === stageId;
+    button.classList.toggle("current", Boolean(selected));
+    button.setAttribute("aria-pressed", String(Boolean(selected)));
+  });
 
   el("secStage").style.display = competitionStarted ? "block" : "none";
   el("secClear").style.display = "none";
   el("stBadge").textContent = stage.name;
   el("ansNote").textContent = stage.answerNote ? `※ ${stage.answerNote}` : "";
+  if (!preserveInput) el("ansInput").value = "";
 
   // ヒント描画
   const list = el("hintList");
@@ -130,7 +150,10 @@ function showStage(stageId) {
     list.appendChild(it);
   });
 
-  // クールダウン反映
+  // クールダウンは問題ごとに独立している
+  applyCooldown(0);
+  await refreshPlayer(stageId);
+  if (loadSeq !== stageLoadSeq || !currentStage || currentStage.id !== stageId) return;
   const cd = (player._cooldown && player._cooldown.seconds) || 0;
   applyCooldown(cd);
 
@@ -245,16 +268,19 @@ async function loadResultStats() {
       if (me) {
         resultRank = `第${me.rank}位`;
         el("resRank").textContent = resultRank;
-        el("resTime").textContent = formatTime(me.elapsed);
+        el("resFinishTime").textContent = formatJstTime(me.last_cleared_at);
         refreshResultCard();
       }
     }
   } catch(e) {}
 }
 
-function formatTime(s) {
-  const m = Math.floor(s / 60); const sec = s % 60;
-  return `${m}分${String(sec).padStart(2,"0")}秒`;
+function formatJstTime(ts) {
+  if (!ts) return "-";
+  return new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false
+  }).format(new Date(ts * 1000));
 }
 
 // ---------- 主催者からのお知らせ（速報一覧は表示しない） ----------
@@ -344,7 +370,7 @@ el("btnNativeShare").addEventListener("click", shareResultImage);
 function createResultCard() {
   const name = (player && player.name) || "名探偵";
   const title = (currentPuzzle && currentPuzzle.title) || "謎解きミッション";
-  const time = el("resTime").textContent;
+  const finishTime = el("resFinishTime").textContent;
   const c = document.createElement("canvas");
   c.width = 1080; c.height = 1350;
   const ctx = c.getContext("2d");
@@ -383,16 +409,17 @@ function createResultCard() {
   ctx.strokeStyle = "#42516a"; ctx.lineWidth = 2; ctx.strokeRect(108, 720, 864, 260);
   ctx.fillStyle = "#42516a"; ctx.fillRect(539, 760, 2, 180);
   ctx.fillStyle = "#a8b6c7"; ctx.font = '600 34px -apple-system, "Hiragino Sans", sans-serif';
-  ctx.fillText("順位", 324, 800); ctx.fillText("クリアタイム", 756, 800);
+  ctx.fillText("順位", 324, 800); ctx.fillText("ゴール時刻", 756, 800);
   ctx.fillStyle = "#f1cb76"; ctx.font = '700 64px -apple-system, "Hiragino Sans", sans-serif';
-  ctx.fillText(resultRank, 324, 890, 380); ctx.fillText(time, 756, 890, 380);
+  ctx.fillText(resultRank, 324, 890, 380); ctx.font = '700 42px -apple-system, "Hiragino Sans", sans-serif';
+  ctx.fillText(finishTime, 756, 890, 420);
   ctx.fillStyle = "#a8b6c7"; ctx.font = '500 30px -apple-system, "Hiragino Sans", sans-serif';
   ctx.fillText("謎解きクリア！", 540, 1090);
   return c.toDataURL("image/png");
 }
 
 function refreshResultCard() {
-  const key = JSON.stringify([resultRank, el("resTime").textContent, player && player.name, currentPuzzle && currentPuzzle.title]);
+  const key = JSON.stringify([resultRank, el("resFinishTime").textContent, player && player.name, currentPuzzle && currentPuzzle.title]);
   if (key === resultCardKey) return;
   try {
     const data = createResultCard();

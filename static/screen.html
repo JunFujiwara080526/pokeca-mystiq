@@ -106,7 +106,6 @@ async function refresh() {
           </div>
           <div style="text-align:right;">
             <div style="font-weight:900;">${r.cleared_count > 0 ? "🏁 " + fmtTime(r.last_cleared_at) : '<span class="muted" style="font-size:.9rem;">未クリア</span>'}</div>
-            <div class="small muted">${r.cleared_count > 0 ? "タイム " + fmt(r.elapsed) : "-"}</div>
           </div>
         </div>`;
       }).join("");
@@ -135,7 +134,6 @@ async function refresh() {
     }
   } catch(e) { console.error(e); }
 }
-function fmt(s){ const m=Math.floor(s/60); return `${m}分${String(s%60).padStart(2,"0")}秒`; }
 function fmtTime(ts){ if(!ts) return "-"; try{ return new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ts*1000)); }catch(e){ const t=new Date(ts*1000); return String(t.getHours()).padStart(2,"0")+":"+String(t.getMinutes()).padStart(2,"0"); } }
 function esc(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
 refresh(); setInterval(refresh, 2500);

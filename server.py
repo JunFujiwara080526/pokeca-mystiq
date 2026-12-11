@@ -390,6 +390,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         elif path == "/api/player":
             pid = qs.get("id", [""])[0]
+            requested_stage_id = qs.get("stage_id", [""])[0]
             if not pid:
                 self.send_json({"ok": False, "error": "id required"}, 400); return
             with get_db() as c:
@@ -397,7 +398,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not pl:
                 self.send_json({"ok": False, "error": "not found"}, 404); return
             prog = player_progress(pid)
-            cd_sec, cd_limit = (get_cooldown(pid, prog["current_stage_id"]) if prog["current_stage_id"] else (0, 0))
+            try:
+                requested_stage_id = int(requested_stage_id)
+            except (TypeError, ValueError):
+                requested_stage_id = None
+            stage_ids = {st["id"] for st in load_json(PUZZLE_PATH, {}).get("stages", [])}
+            cooldown_stage_id = requested_stage_id if requested_stage_id in stage_ids else prog["current_stage_id"]
+            if cooldown_stage_id in prog["cleared_stages"]:
+                cooldown_stage_id = prog["current_stage_id"]
+            cd_sec, cd_limit = (get_cooldown(pid, cooldown_stage_id) if cooldown_stage_id else (0, 0))
             self.send_json({"ok": True, "player": dict(pl), "progress": prog,
                             "cooldown": {"seconds": cd_sec, "wrongs_limit": cd_limit}, "server_time": now})
 
@@ -422,17 +431,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 clist = sorted(p_clears.get(pl["id"], []), key=lambda x: x["cleared_at"])
                 n = len(clist)
                 last_t = clist[-1]["cleared_at"] if clist else pl["created_at"]
-                first_t = clist[0]["cleared_at"] if clist else pl["created_at"]
-                elapsed = last_t - pl["created_at"]
                 rows.append({
                     "id": pl["id"], "name": pl["name"], "created_at": pl["created_at"],
                     "cleared_count": n, "cleared_stages": [c["stage_id"] for c in clist],
                     "finished": n >= total_stages and total_stages > 0,
                     "last_cleared_at": last_t,
-                    "elapsed": max(0, int(elapsed)),
                     "wrong_attempts": wrongs.get(pl["id"], 0),
                 })
-            # ソート: クリア数(多い順) → 所要時間(短い順、未クリア者は最後尾) → 最終クリア時刻 → 登録時刻
             # ソート: クリア数(多い順) → 最終クリア時刻(先に解き終わった順) → 登録時刻
             rows.sort(key=lambda r: (-r["cleared_count"], r["last_cleared_at"], r["created_at"]))
             for i, r in enumerate(rows, 1):
@@ -573,10 +578,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = player_progress(pid)
             if stage_id in prog["cleared_stages"]:
                 self.send_json({"ok": True, "result": "already", "message": "このステージは既にクリア済みです。"}); return
-            if prog["current_stage_id"] != stage_id:
-                self.send_json({"ok": False, "reason": "not_current", "message": "現在のステージと異なります。"}, 400); return
 
             puzzle = load_json(PUZZLE_PATH, {})
+            if not any(s.get("id") == stage_id for s in puzzle.get("stages", [])):
+                self.send_json({"ok": False, "error": "ステージが見つかりません"}, 404); return
             correct, msg, reason = check_answer(ans_text, puzzle, stage_id)
 
             with get_db() as c:

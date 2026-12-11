@@ -75,7 +75,7 @@
     </div>
     <div style="overflow-x:auto;">
       <table class="data">
-        <thead><tr><th>名前</th><th>進行状況</th><th>総所要時間</th><th>登録日時</th></tr></thead>
+        <thead><tr><th>名前</th><th>進行状況</th><th>最終クリア時刻</th><th>登録時刻</th></tr></thead>
         <tbody id="playerTable"></tbody>
       </table>
     </div>
@@ -172,8 +172,8 @@ async function load() {
     <tr>
       <td><strong>${esc(r.name)}</strong> ${r.finished ? "👑" : ""}</td>
       <td>${r.cleared_count} / ${rk.total_stages}</td>
-      <td>${r.cleared_count > 0 ? fmt(r.elapsed) : "-"}</td>
-      <td class="small muted">${new Date(r.created_at*1000).toLocaleTimeString("ja-JP")}</td>
+      <td>${r.cleared_count > 0 ? fmtJst(r.last_cleared_at) : "-"}</td>
+      <td class="small muted">${fmtJst(r.created_at)}</td>
     </tr>`).join("") || '<tr><td colspan="4" class="muted">まだ参加者はいません</td></tr>';
 
   // ヒント管理
@@ -461,7 +461,7 @@ async function doReset(what) {
 }
 
 function toast(m){ const t=el("toast"); t.textContent=m; t.style.display="block"; clearTimeout(t._tm); t._tm=setTimeout(()=>t.style.display="none",2500); }
-function fmt(s){ const m=Math.floor(s/60); return `${m}分${String(s%60).padStart(2,"0")}秒`; }
+function fmtJst(ts){ return new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ts*1000)); }
 function esc(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
 function boxFind(sel, root){ return root.querySelector(sel); }
 
