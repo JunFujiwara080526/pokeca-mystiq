@@ -75,9 +75,9 @@
     </div>
     <div style="overflow-x:auto;">
       <table class="data">
-        <thead><tr><th>名前</th><th>進行状況</th><th>最終クリア時刻</th><th>登録時刻</th></tr></thead>
+        <thead><tr><th>名前</th><th>進行状況</th><th>最終クリア時刻</th><th>登録時刻</th><th>PIN</th></tr></thead>
         <tbody id="playerTable"></tbody>
-      </table>
+    </table>
     </div>
   </section>
 
@@ -174,7 +174,8 @@ async function load() {
       <td>${r.cleared_count} / ${rk.total_stages}</td>
       <td>${r.cleared_count > 0 ? fmtJst(r.last_cleared_at) : "-"}</td>
       <td class="small muted">${fmtJst(r.created_at)}</td>
-    </tr>`).join("") || '<tr><td colspan="4" class="muted">まだ参加者はいません</td></tr>';
+      <td><button type="button" class="btn btn-sm btn-secondary btn-reset-pin" data-pid="${esc(r.id)}" data-name="${esc(r.name)}">PIN再設定</button></td>
+    </tr>`).join("") || '<tr><td colspan="5" class="muted">まだ参加者はいません</td></tr>';
 
   // ヒント管理
   renderHintControls();
@@ -186,6 +187,26 @@ async function load() {
     el("jsonEditor")._loaded = true;
   }
 }
+
+el("playerTable").addEventListener("click", async e => {
+  const button = e.target.closest(".btn-reset-pin");
+  if (!button) return;
+  const random = new Uint32Array(1);
+  crypto.getRandomValues(random);
+  const pin = String(1000 + (random[0] % 9000));
+  const name = button.dataset.name || "参加者";
+  if (!confirm(`「${name}」さんのPINを再設定します。新しいPINは「${pin}」です。実行後、このPINを本人に伝えてください。よろしいですか？`)) return;
+  try {
+    const r = await adminFetch("/api/admin/player/pin/reset", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({player_id: button.dataset.pid, pin})
+    });
+    const d = await r.json();
+    if (!d.ok) { toast(d.error || "PINの再設定に失敗しました"); return; }
+    alert(`「${name}」さんの新しいPIN：${pin}\nこの番号を本人に伝えてください。`);
+    toast("PINを再設定しました");
+  } catch (err) { toast("PINの再設定に失敗しました"); }
+});
 
 // ─────────────────────────────────────────────────────────────
 // ヒント管理（公開／非公開 ＋ 大会中クイック追記） — イベント委譲

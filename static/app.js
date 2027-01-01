@@ -2,10 +2,12 @@
 const API = "";
 let currentPuzzle = null;
 let player = JSON.parse(localStorage.getItem("mystiq_player") || "null");
+let pendingLegacyPlayer = JSON.parse(localStorage.getItem("mystiq_pending_player") || "null");
 let currentStage = null;
 let stageLoadSeq = 0;
 let cdTimer = null;
 let competitionStarted = true;
+let registerMode = pendingLegacyPlayer ? "resume" : "new";
 let resultRank = "-";
 let resultCardData = "";
 let resultCardFile = null;
@@ -16,10 +18,27 @@ const el = (id) => document.getElementById(id);
 // ---------- 初期化 ----------
 async function init() {
   await loadPuzzle();
+  if (pendingLegacyPlayer) {
+    el("playerName").value = pendingLegacyPlayer.name || "";
+    setRegisterMode("resume");
+  }
   if (player) {
     el("playerName").value = player.name;
     const ok = await refreshPlayer();
-    if (!ok) { player = null; localStorage.removeItem("mystiq_player"); }
+    if (!ok) {
+      player = null;
+      if (pendingLegacyPlayer) {
+        el("playerName").value = pendingLegacyPlayer.name || el("playerName").value;
+        setRegisterMode("resume");
+      } else {
+        localStorage.removeItem("mystiq_player");
+      }
+    }
+  }
+  if (!player) await restorePlayer();
+  if (!player && pendingLegacyPlayer) {
+    el("playerName").value = pendingLegacyPlayer.name || el("playerName").value;
+    setRegisterMode("resume");
   }
   updateUIState();
   await loadAnnouncement();
@@ -39,13 +58,51 @@ async function refreshPlayer(stageId = null) {
   if (!player) return false;
   const stageQuery = stageId === null ? "" : "&stage_id=" + encodeURIComponent(stageId);
   const r = await fetch(API + "/api/player?id=" + encodeURIComponent(player.id) + stageQuery);
-  if (!r.ok) return false;
+  if (!r.ok) {
+    const error = await r.json().catch(() => ({}));
+    if (r.status === 401 && error.reason === "auth_required") {
+      pendingLegacyPlayer = { id: player.id, name: player.name };
+      localStorage.setItem("mystiq_pending_player", JSON.stringify(pendingLegacyPlayer));
+    } else if (r.status === 404) {
+      pendingLegacyPlayer = null;
+      localStorage.removeItem("mystiq_pending_player");
+    }
+    return false;
+  }
   const data = await r.json();
   player = data.player;
   player._progress = data.progress;
   player._cooldown = data.cooldown;
+  pendingLegacyPlayer = null;
+  localStorage.removeItem("mystiq_pending_player");
   localStorage.setItem("mystiq_player", JSON.stringify(player));
   return true;
+}
+
+async function restorePlayer() {
+  try {
+    const r = await fetch(API + "/api/player/restore", { credentials: "same-origin" });
+    const data = await r.json();
+    if (!r.ok) {
+      if (r.status === 401 && data.reason === "auth_required" && data.player) {
+        pendingLegacyPlayer = { id: data.player.id, name: data.player.name };
+        localStorage.setItem("mystiq_pending_player", JSON.stringify(pendingLegacyPlayer));
+        el("playerName").value = pendingLegacyPlayer.name;
+        setRegisterMode("resume");
+      }
+      return false;
+    }
+    player = data.player;
+    player._progress = data.progress;
+    player._cooldown = data.cooldown;
+    pendingLegacyPlayer = null;
+    localStorage.removeItem("mystiq_pending_player");
+    localStorage.setItem("mystiq_player", JSON.stringify(player));
+    el("playerName").value = player.name;
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 async function syncStatus() {
@@ -55,7 +112,10 @@ async function syncStatus() {
     competitionStarted = d.config.competition_started;
     // ヒントが裏で更新された可能性があるためパズル再読込
     await loadPuzzle();
-    if (player) await refreshPlayer(currentStage ? currentStage.id : null);
+    if (player) {
+      const refreshed = await refreshPlayer(currentStage ? currentStage.id : null);
+      if (!refreshed) moveToResumeForm();
+    }
     updateUIState();
   } catch(e) {}
 }
@@ -115,6 +175,22 @@ function updateUIState() {
   }
 }
 
+function moveToResumeForm() {
+  if (player && !pendingLegacyPlayer) {
+    pendingLegacyPlayer = { id: player.id, name: player.name };
+    localStorage.setItem("mystiq_pending_player", JSON.stringify(pendingLegacyPlayer));
+  }
+  player = null;
+  currentStage = null;
+  if (pendingLegacyPlayer) {
+    el("playerName").value = pendingLegacyPlayer.name || el("playerName").value;
+    setRegisterMode("resume");
+  } else {
+    localStorage.removeItem("mystiq_player");
+  }
+  updateUIState();
+}
+
 async function showStage(stageId, preserveInput = false) {
   const stage = currentPuzzle.stages.find(s => s.id === stageId);
   if (!stage) return;
@@ -170,21 +246,51 @@ function showClearScreen() {
 // ---------- イベント ----------
 el("btnStart").addEventListener("click", register);
 el("playerName").addEventListener("keydown", (e) => { if (e.key === "Enter") register(); });
+el("btnModeNew").addEventListener("click", () => setRegisterMode("new"));
+el("btnModeResume").addEventListener("click", () => setRegisterMode("resume"));
+
+function setRegisterMode(mode) {
+  registerMode = mode;
+  const isNew = mode === "new";
+  el("btnModeNew").className = "btn btn-sm " + (isNew ? "btn-gold" : "btn-secondary");
+  el("btnModeResume").className = "btn btn-sm " + (!isNew ? "btn-gold" : "btn-secondary");
+  el("registerTitle").textContent = isNew ? "参加登録" : "進捗を復帰";
+  el("registerHelp").textContent = isNew
+    ? "ニックネームと4桁PINを設定してください。同じ名前で参加済みの場合は、PINで進捗を復帰できます。"
+    : pendingLegacyPlayer
+      ? "既存の進捗があります。主催者から参加者PINを受け取って入力してください。PINが未発行の場合は、主催者に再設定を依頼してください。"
+      : "参加時に登録したニックネームと4桁PINを入力してください。以前の進捗を復帰します。";
+  el("playerPinConfirm").style.display = isNew ? "block" : "none";
+  el("btnStart").textContent = isNew ? "参加する" : "PINで復帰する";
+}
 
 async function register() {
   const name = el("playerName").value.trim();
+  const pin = el("playerPin").value;
+  const pinConfirm = registerMode === "new" ? el("playerPinConfirm").value : pin;
   if (!name) return toast("名前を入力してください");
+  if (!/^[0-9]{4}$/.test(pin)) return toast("PINは数字4桁で入力してください");
+  if (registerMode === "new" && pin !== pinConfirm) return toast("確認用PINが一致しません");
+  el("btnStart").disabled = true;
+  try {
   const r = await fetch(API + "/api/player/register", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name })
+    body: JSON.stringify({ name, pin, pin_confirm: pinConfirm, mode: registerMode,
+      player_id: pendingLegacyPlayer ? pendingLegacyPlayer.id : "" })
   });
   const d = await r.json();
   if (!d.ok) return toast(d.error);
   player = d.player;
+  pendingLegacyPlayer = null;
+  localStorage.removeItem("mystiq_pending_player");
+  el("playerPin").value = "";
+  el("playerPinConfirm").value = "";
   localStorage.setItem("mystiq_player", JSON.stringify(player));
   await refreshPlayer();
   updateUIState();
-  toast(`ようこそ、${name} さん！`);
+  toast(d.resumed ? `おかえりなさい、${player.name} さん！進捗を復帰しました。` : `ようこそ、${name} さん！`);
+  } catch (e) { toast("通信エラーが発生しました"); }
+  finally { el("btnStart").disabled = false; }
 }
 
 el("ansForm").addEventListener("submit", async (e) => {
@@ -204,6 +310,11 @@ el("ansForm").addEventListener("submit", async (e) => {
     if (d.reason === "cooldown") {
       showBanner("wrong", d.message);
       applyCooldown(d.cooldown);
+      return;
+    }
+    if (r.status === 401 && d.reason === "auth_required") {
+      moveToResumeForm();
+      toast("セッションが切れました。設定されたPINで進捗を復帰してください。");
       return;
     }
     if (!d.ok) { showBanner("wrong", d.message || d.error); return; }

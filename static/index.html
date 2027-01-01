@@ -13,14 +13,18 @@
     <div class="sub">別途配布された謎の答えを入力してください</div>
   </header>
 
-  <!-- 参加登録（名前入力） -->
+  <!-- 参加登録・PINで進捗復帰 -->
   <section id="secRegister" class="card">
-    <h2>参加登録</h2>
-    <p class="muted small" style="margin-bottom:12px;">ニックネーム（またはチーム名）を入力してスタート！</p>
-    <div class="flex">
-      <input type="text" id="playerName" class="input flex-1" placeholder="例：ナゾトキ太郎" maxlength="30" autofocus>
-      <button id="btnStart" class="btn btn-gold">参戦する</button>
+    <h2 id="registerTitle">参加登録</h2>
+    <p id="registerHelp" class="muted small" style="margin-bottom:12px;">ニックネームと4桁PINを設定してください。同じ名前で参加済みの場合は、PINで進捗を復帰できます。</p>
+    <div class="flex" style="gap:6px;margin-bottom:10px;">
+      <button id="btnModeNew" type="button" class="btn btn-sm btn-gold">新規参加</button>
+      <button id="btnModeResume" type="button" class="btn btn-sm btn-secondary">進捗を復帰</button>
     </div>
+    <input type="text" id="playerName" class="input" placeholder="ニックネーム／チーム名" maxlength="30" autocomplete="nickname" autofocus>
+    <input type="password" id="playerPin" class="input" placeholder="4桁PIN" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" style="margin-top:8px;">
+    <input type="password" id="playerPinConfirm" class="input" placeholder="4桁PINをもう一度" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" style="margin-top:8px;">
+    <button id="btnStart" class="btn btn-gold btn-block" style="margin-top:10px;">参加する</button>
   </section>
 
   <!-- プレイヤーバー（登録後） -->

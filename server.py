@@ -11,6 +11,7 @@ import html
 import http.server
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -164,7 +165,22 @@ def init_db():
             payload TEXT,
             created_at REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS player_auth (
+            player_id TEXT PRIMARY KEY,
+            pin_hash TEXT,
+            session_token_hash TEXT,
+            updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS player_pin_failures (
+            player_id TEXT PRIMARY KEY,
+            failed_count INTEGER NOT NULL DEFAULT 0,
+            locked_until REAL NOT NULL DEFAULT 0,
+            lock_level INTEGER NOT NULL DEFAULT 0
+        );
         """)
+        failure_columns = {row["name"] for row in c.execute("PRAGMA table_info(player_pin_failures)").fetchall()}
+        if "lock_level" not in failure_columns:
+            c.execute("ALTER TABLE player_pin_failures ADD COLUMN lock_level INTEGER NOT NULL DEFAULT 0")
     if not os.path.exists(CONFIG_PATH):
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(DEFAULT_CONFIG, f, ensure_ascii=False, indent=2)
@@ -203,6 +219,55 @@ def normalize(s: str) -> str:
     # 記号・空白除去
     s = re.sub(r"[\s\-\u30fb\u30fc\uff0d\uffe3_.,!?:;/'\"〜~ー＝=／]", "", s)
     return s
+
+def player_name_key(name: str) -> str:
+    """同名判定用。全角半角・英字大小・連続空白の差を吸収する。"""
+    normalized = unicodedata.normalize("NFKC", str(name or ""))
+    return " ".join(normalized.split()).casefold()
+
+def valid_player_pin(pin: str) -> bool:
+    return bool(re.fullmatch(r"[0-9]{4}", str(pin or "")))
+
+def encode_player_pin(pin: str) -> str:
+    return json.dumps(hash_password(pin), separators=(",", ":"))
+
+def player_session_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+def verify_player_pin(player_id: str, pin: str, session_token: str = ""):
+    """PIN照合。5回失敗ごとにロックを倍増（60秒〜最大24時間）する。"""
+    now = time.time()
+    with get_db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        auth = c.execute("SELECT pin_hash FROM player_auth WHERE player_id=?", (player_id,)).fetchone()
+        if not auth or not auth["pin_hash"]:
+            return False, 0, "not_set"
+        failure = c.execute("SELECT failed_count, locked_until, lock_level FROM player_pin_failures WHERE player_id=?",
+                            (player_id,)).fetchone()
+        try:
+            pin_record = json.loads(auth["pin_hash"])
+        except (TypeError, json.JSONDecodeError):
+            pin_record = {}
+        if verify_password(pin, pin_record):
+            c.execute("DELETE FROM player_pin_failures WHERE player_id=?", (player_id,))
+            if session_token:
+                c.execute("UPDATE player_auth SET session_token_hash=?, updated_at=? WHERE player_id=?",
+                          (player_session_hash(session_token), now, player_id))
+            return True, 0, ""
+        if failure and failure["locked_until"] > now:
+            return False, max(1, math.ceil(failure["locked_until"] - time.time())), "locked"
+        failed_count = (failure["failed_count"] if failure else 0) + 1
+        lock_level = failure["lock_level"] if failure else 0
+        locked_until = 0
+        if failed_count >= 5:
+            lock_level += 1
+            lock_seconds = min(60 * (2 ** min(lock_level - 1, 20)), 24 * 60 * 60)
+            locked_until = now + lock_seconds
+            failed_count = 0
+        c.execute("INSERT INTO player_pin_failures (player_id, failed_count, locked_until, lock_level) VALUES (?,?,?,?) "
+                  "ON CONFLICT(player_id) DO UPDATE SET failed_count=excluded.failed_count, locked_until=excluded.locked_until, lock_level=excluded.lock_level",
+                  (player_id, failed_count, locked_until, lock_level))
+        return False, max(1, math.ceil(locked_until - now)) if locked_until else 0, "locked" if locked_until else "wrong"
 
 def check_answer(player_input: str, puzzle_data: dict, stage_id: int):
     stage = next((st for st in puzzle_data.get("stages", []) if st["id"] == stage_id), None)
@@ -260,15 +325,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # 静音（必要ならsys.stderrに出力）
         pass
 
-    def send_json(self, data, code=200):
+    def send_json(self, data, code=200, extra_headers=None):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", "no-cache")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def get_cookie(self, name):
+        for part in self.headers.get("Cookie", "").split(";"):
+            key, sep, value = part.strip().partition("=")
+            if sep and key == name:
+                return value.strip()
+        return ""
+
+    def player_cookie(self, token):
+        cookie = f"mystiq_player_session={token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
+        forwarded_proto = self.headers.get("X-Forwarded-Proto", "").split(",", 1)[0].strip().lower()
+        if forwarded_proto == "https" or self.headers.get("Referer", "").startswith("https://"):
+            cookie += "; Secure"
+        return cookie
 
     def read_body(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -388,15 +469,44 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "competition_started": cfg.get("competition_started", True),
             })
 
-        elif path == "/api/player":
-            pid = qs.get("id", [""])[0]
+        elif path in ("/api/player", "/api/player/restore"):
+            token = self.get_cookie("mystiq_player_session")
             requested_stage_id = qs.get("stage_id", [""])[0]
-            if not pid:
-                self.send_json({"ok": False, "error": "id required"}, 400); return
+            pid = ""
+            pin_set = True
+            denied = False
             with get_db() as c:
-                pl = c.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
-            if not pl:
-                self.send_json({"ok": False, "error": "not found"}, 404); return
+                if path == "/api/player/restore":
+                    if token:
+                        auth = c.execute("SELECT * FROM player_auth WHERE session_token_hash=?",
+                                         (player_session_hash(token),)).fetchone()
+                        if auth:
+                            pid = auth["player_id"]
+                            denied = not bool(auth["pin_hash"])
+                else:
+                    pid = qs.get("id", [""])[0]
+                    if pid:
+                        if c.execute("SELECT 1 FROM players WHERE id=?", (pid,)).fetchone():
+                            auth = c.execute("SELECT * FROM player_auth WHERE player_id=?", (pid,)).fetchone()
+                            if auth and auth["pin_hash"] and token and hmac.compare_digest(
+                                    auth["session_token_hash"] or "", player_session_hash(token)):
+                                pin_set = True
+                            else:
+                                denied = True
+                pl = c.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone() if pid else None
+            if not pid or not pl:
+                if path == "/api/player/restore":
+                    legacy_id = self.get_cookie("mystiq_player_id")
+                    if legacy_id:
+                        with get_db() as c:
+                            legacy_player = c.execute("SELECT id, name FROM players WHERE id=?", (legacy_id,)).fetchone()
+                        if legacy_player:
+                            self.send_json({"ok": False, "error": "進捗の復帰には参加者PINが必要です",
+                                            "reason": "auth_required", "player": dict(legacy_player)}, 401); return
+                self.send_json({"ok": False, "error": "参加情報が見つかりません"}, 404); return
+            if denied:
+                self.send_json({"ok": False, "error": "進捗の復帰には参加者PINが必要です",
+                                "reason": "auth_required", "player": {"id": pl["id"], "name": pl["name"]}}, 401); return
             prog = player_progress(pid)
             try:
                 requested_stage_id = int(requested_stage_id)
@@ -407,8 +517,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if cooldown_stage_id in prog["cleared_stages"]:
                 cooldown_stage_id = prog["current_stage_id"]
             cd_sec, cd_limit = (get_cooldown(pid, cooldown_stage_id) if cooldown_stage_id else (0, 0))
-            self.send_json({"ok": True, "player": dict(pl), "progress": prog,
-                            "cooldown": {"seconds": cd_sec, "wrongs_limit": cd_limit}, "server_time": now})
+            self.send_json({"ok": True, "player": dict(pl), "progress": prog, "pin_set": pin_set,
+                            "cooldown": {"seconds": cd_sec, "wrongs_limit": cd_limit}, "server_time": now},
+                           extra_headers={"Set-Cookie": self.player_cookie(token)})
 
         elif path == "/api/ranking":
             with get_db() as c:
@@ -543,15 +654,107 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path == "/api/player/register":
-            name = (data or {}).get("name", "").strip()
+            name = " ".join(str((data or {}).get("name", "")).split())
+            pin = str((data or {}).get("pin", ""))
+            confirm = str((data or {}).get("pin_confirm", ""))
+            mode = str((data or {}).get("mode", ""))
+            requested_pid = str((data or {}).get("player_id", ""))
             if not name:
                 self.send_json({"ok": False, "error": "名前を入力してください"}, 400); return
+            if mode not in ("new", "resume"):
+                self.send_json({"ok": False, "error": "登録モードが不正です"}, 400); return
+            if not valid_player_pin(pin):
+                self.send_json({"ok": False, "error": "PINは数字4桁で設定してください"}, 400); return
+            if pin != confirm:
+                self.send_json({"ok": False, "error": "確認用PINが一致しません"}, 400); return
+
             import uuid
-            pid = "p_" + uuid.uuid4().hex[:12]
+            name_key = player_name_key(name)
+            cookie_token = self.get_cookie("mystiq_player_session")
+            cookie_pid = ""
+            if cookie_token:
+                with get_db() as c:
+                    auth_by_token = c.execute("SELECT player_id FROM player_auth WHERE session_token_hash=?",
+                                              (player_session_hash(cookie_token),)).fetchone()
+                    if auth_by_token:
+                        cookie_pid = auth_by_token["player_id"]
+
+            existing = None
+            ambiguous = False
+            legacy_pin_setup_needed = False
+            new_player = False
+            token = ""
             with get_db() as c:
-                c.execute("INSERT INTO players (id, name, created_at) VALUES (?,?,?)", (pid, name, now))
-            log_event("player_join", f"「{name}」が参戦しました！", {"player_id": pid, "name": name})
-            self.send_json({"ok": True, "player": {"id": pid, "name": name, "created_at": now}})
+                c.execute("BEGIN IMMEDIATE")
+                matches = [dict(row) for row in c.execute("SELECT * FROM players").fetchall()
+                           if player_name_key(row["name"]) == name_key]
+                if requested_pid and any(row["id"] == requested_pid for row in matches):
+                    existing = next(row for row in matches if row["id"] == requested_pid)
+                elif cookie_pid and any(row["id"] == cookie_pid for row in matches):
+                    existing = next(row for row in matches if row["id"] == cookie_pid)
+                elif len(matches) == 1:
+                    existing = matches[0]
+                elif len(matches) > 1:
+                    ambiguous = True
+
+                if existing:
+                    if mode == "resume":
+                        auth = c.execute("SELECT pin_hash FROM player_auth WHERE player_id=?",
+                                         (existing["id"],)).fetchone()
+                        if not auth or not auth["pin_hash"]:
+                            legacy_pin_setup_needed = True
+                elif mode == "resume" and not ambiguous:
+                    pass
+                elif mode == "new" and not ambiguous:
+                    pid = "p_" + uuid.uuid4().hex[:12]
+                    token = secrets.token_urlsafe(32)
+                    c.execute("INSERT INTO players (id, name, created_at) VALUES (?,?,?)", (pid, name, now))
+                    c.execute("INSERT INTO player_auth (player_id, pin_hash, session_token_hash, updated_at) VALUES (?,?,?,?)",
+                              (pid, encode_player_pin(pin), player_session_hash(token), now))
+                    existing = {"id": pid, "name": name, "created_at": now, "finished_at": None}
+                    new_player = True
+
+            if ambiguous:
+                self.send_json({"ok": False, "error": "この名前の参加者が複数います。以前のブラウザーから復帰するか、主催者へご連絡ください。"}, 409); return
+            if mode == "new" and not new_player:
+                self.send_json({"ok": False, "error": "この名前は登録済みです。「進捗を復帰」を選び、参加者PINを入力してください。"}, 409); return
+            if mode == "resume" and not existing:
+                self.send_json({"ok": False, "error": "参加者が見つかりません。名前を確認するか、新規参加を選んでください。"}, 404); return
+            if legacy_pin_setup_needed:
+                self.send_json({"ok": False, "error": "既存の進捗がありますがPIN未設定です。主催者へPIN再設定を依頼してください。"}, 409); return
+            if new_player:
+                log_event("player_join", f"「{name}」が参戦しました！", {"player_id": existing["id"], "name": name})
+                self.send_json({"ok": True, "player": existing, "resumed": False, "pin_set": True},
+                               extra_headers={"Set-Cookie": self.player_cookie(token)})
+                return
+
+            token = secrets.token_urlsafe(32)
+            valid, wait_seconds, reason = verify_player_pin(existing["id"], pin, token)
+            if not valid:
+                if reason == "not_set":
+                    self.send_json({"ok": False, "error": "この参加者はPIN未設定です。主催者へPIN再設定を依頼してください。"}, 409)
+                elif reason == "locked":
+                    self.send_json({"ok": False, "error": f"PIN入力を一時停止中です。{wait_seconds}秒後に再試行してください。"}, 429)
+                else:
+                    self.send_json({"ok": False, "error": "名前またはPINが違います"}, 401)
+                return
+            self.send_json({"ok": True, "player": existing, "resumed": True, "pin_set": True},
+                           extra_headers={"Set-Cookie": self.player_cookie(token)})
+
+        elif path == "/api/admin/player/pin/reset":
+            pid = str((data or {}).get("player_id", ""))
+            pin = str((data or {}).get("pin", ""))
+            if not valid_player_pin(pin):
+                self.send_json({"ok": False, "error": "PINは数字4桁で設定してください"}, 400); return
+            with get_db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                if not c.execute("SELECT 1 FROM players WHERE id=?", (pid,)).fetchone():
+                    self.send_json({"ok": False, "error": "参加者が見つかりません"}, 404); return
+                c.execute("INSERT INTO player_auth (player_id, pin_hash, session_token_hash, updated_at) VALUES (?,?,?,?) "
+                          "ON CONFLICT(player_id) DO UPDATE SET pin_hash=excluded.pin_hash, session_token_hash=NULL, updated_at=excluded.updated_at",
+                          (pid, encode_player_pin(pin), None, now))
+                c.execute("DELETE FROM player_pin_failures WHERE player_id=?", (pid,))
+            self.send_json({"ok": True, "message": "PINを再設定しました。新しいPINを本人へお伝えください。"})
 
         elif path == "/api/answer":
             cfg = load_json(CONFIG_PATH, DEFAULT_CONFIG)
@@ -559,37 +762,58 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_json({"ok": False, "reason": "not_started", "message": "現在は解答の受付を停止しています。"}, 400); return
 
             pid = (data or {}).get("player_id", "")
-            stage_id = int((data or {}).get("stage_id", 0))
+            try:
+                stage_id = int((data or {}).get("stage_id", 0))
+            except (TypeError, ValueError):
+                self.send_json({"ok": False, "error": "stage_idが不正です"}, 400); return
             ans_text = (data or {}).get("answer", "")
             if not pid or not stage_id:
                 self.send_json({"ok": False, "error": "player_id / stage_id required"}, 400); return
-
-            with get_db() as c:
-                pl = c.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
-            if not pl:
-                self.send_json({"ok": False, "error": "プレイヤーが見つかりません"}, 404); return
-
-            cd_sec, _ = get_cooldown(pid, stage_id)
-            if cd_sec > 0:
-                self.send_json({"ok": False, "reason": "cooldown", "cooldown": cd_sec,
-                                "message": f"不正解が連続しました。あと {cd_sec} 秒後に再入力できます。"}, 429); return
-
-            # すでにクリア済み？
-            prog = player_progress(pid)
-            if stage_id in prog["cleared_stages"]:
-                self.send_json({"ok": True, "result": "already", "message": "このステージは既にクリア済みです。"}); return
-
             puzzle = load_json(PUZZLE_PATH, {})
-            if not any(s.get("id") == stage_id for s in puzzle.get("stages", [])):
+            stage = next((s for s in puzzle.get("stages", []) if s.get("id") == stage_id), None)
+            if not stage:
                 self.send_json({"ok": False, "error": "ステージが見つかりません"}, 404); return
             correct, msg, reason = check_answer(ans_text, puzzle, stage_id)
-
+            session_token = self.get_cookie("mystiq_player_session")
+            try:
+                wrong_limit = max(1, int(cfg.get("rate_limit_wrongs", RATE_LIMIT_WRONGS)))
+                cooldown_seconds = max(0, int(cfg.get("cooldown_seconds", COOLDOWN_SECONDS)))
+            except (TypeError, ValueError):
+                wrong_limit, cooldown_seconds = RATE_LIMIT_WRONGS, COOLDOWN_SECONDS
             with get_db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                auth = c.execute("SELECT session_token_hash, pin_hash FROM player_auth WHERE player_id=?",
+                                 (pid,)).fetchone()
+                if not auth or not auth["pin_hash"] or not session_token or not hmac.compare_digest(
+                        auth["session_token_hash"] or "", player_session_hash(session_token)):
+                    c.rollback()
+                    self.send_json({"ok": False, "error": "参加セッションが切れています。PINで再ログインしてください。",
+                                    "reason": "auth_required"}, 401); return
+                pl = c.execute("SELECT * FROM players WHERE id=?", (pid,)).fetchone()
+                if not pl:
+                    c.rollback()
+                    self.send_json({"ok": False, "error": "プレイヤーが見つかりません"}, 404); return
+                if c.execute("SELECT 1 FROM clears WHERE player_id=? AND stage_id=?", (pid, stage_id)).fetchone():
+                    c.commit()
+                    self.send_json({"ok": True, "result": "already", "message": "このステージは既にクリア済みです。"}); return
+                recent = c.execute(
+                    "SELECT is_correct, created_at FROM attempts WHERE player_id=? AND stage_id=? ORDER BY id DESC LIMIT ?",
+                    (pid, stage_id, wrong_limit),
+                ).fetchall()
+                if len(recent) >= wrong_limit and all(row["is_correct"] == 0 for row in recent):
+                    remaining = recent[0]["created_at"] + cooldown_seconds - time.time()
+                    if remaining > 0:
+                        cd_sec = max(1, math.ceil(remaining))
+                        c.rollback()
+                        self.send_json({"ok": False, "reason": "cooldown", "cooldown": cd_sec,
+                                        "message": f"不正解が連続しました。あと {cd_sec} 秒後に再入力できます。"}, 429); return
+                now = time.time()
                 c.execute("INSERT INTO attempts (player_id, stage_id, answer, is_correct, created_at) VALUES (?,?,?,?,?)",
                           (pid, stage_id, ans_text[:200], 1 if correct else 0, now))
                 if correct:
                     c.execute("INSERT OR IGNORE INTO clears (player_id, stage_id, cleared_at) VALUES (?,?,?)",
                               (pid, stage_id, now))
+                c.commit()
 
             st_obj = next((s for s in puzzle.get("stages", []) if s["id"] == stage_id), {})
             st_name = st_obj.get("name", f"第{stage_id}問")
@@ -661,7 +885,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             what = (data or {}).get("what", "")
             with get_db() as c:
                 if what == "all":
-                    c.executescript("DELETE FROM attempts; DELETE FROM clears; DELETE FROM players; DELETE FROM hints; DELETE FROM events;")
+                    c.executescript("DELETE FROM attempts; DELETE FROM clears; DELETE FROM player_auth; DELETE FROM player_pin_failures; DELETE FROM players; DELETE FROM hints; DELETE FROM events;")
                     msg = "全データを初期化しました"
                 elif what == "hints":
                     c.execute("DELETE FROM hints")
