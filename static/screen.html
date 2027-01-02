@@ -40,6 +40,17 @@ body{overflow:hidden}
 .status-open{background:#0d2818;color:var(--ok);border:1px solid #1b4b2c}
 .status-pause{background:#2b200b;color:var(--gold);border:1px solid #5a4310}
 .rank-note{font-size:.82rem;color:var(--muted)}
+.right-col>.card{margin:0}
+.match-timer-card{padding:10px 14px;flex:0 0 auto}
+.match-timer-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.match-timer-title{font-size:1rem;font-weight:800}
+.match-round{display:flex;align-items:center;gap:4px;font-size:.9rem;font-weight:800;white-space:nowrap}
+.match-round-input{width:3.2em;padding:3px 5px;text-align:center;border:1px solid var(--border);border-radius:8px;background:#0d1117;color:var(--text);font-size:1rem;font-weight:800}
+.match-time{font-size:clamp(2rem,3.2vw,2.7rem);font-weight:900;line-height:1.1;text-align:center;font-variant-numeric:tabular-nums;color:var(--gold);margin:4px 0 8px}
+.match-time.warning{color:var(--wrong)}
+.match-timer-actions{display:flex;gap:8px}
+.match-timer-actions .btn{flex:1;padding:7px 8px;font-size:.85rem}
+@media(max-height:760px){.join-card{padding:8px 12px}.join-title{margin-bottom:4px}.qr-frame{width:min(100%,190px)}.match-timer-card,.hint-card{padding:8px 12px}}
 </style>
 </head>
 <body>
@@ -68,6 +79,17 @@ body{overflow:hidden}
       <div class="join-caption">QRコードを読み取って回答</div>
       <div class="join-sub">スマートフォンのカメラをご利用ください</div>
     </div>
+    <div class="card match-timer-card">
+      <div class="match-timer-head">
+        <div class="match-timer-title">対戦タイマー <span class="small muted">25分</span></div>
+        <label class="match-round" for="matchRound">第 <input id="matchRound" class="match-round-input" type="number" min="1" max="99" step="1" value="1" aria-label="回戦番号"> 回戦</label>
+      </div>
+      <div id="matchTime" class="match-time" role="timer" aria-label="対戦タイマー">25:00</div>
+      <div class="match-timer-actions">
+        <button id="matchTimerToggle" type="button" class="btn btn-gold">開始</button>
+        <button id="matchTimerReset" type="button" class="btn btn-secondary">リセット</button>
+      </div>
+    </div>
     <div class="card hint-card">
       <div style="font-size:1.05rem; font-weight:800; margin-bottom:8px;">💡 ヒント公開状況</div>
       <div id="hintChips" class="hint-chips"></div>
@@ -79,6 +101,96 @@ body{overflow:hidden}
   </section>
 </div>
 <script>
+const MATCH_TIMER_STORAGE_KEY = "mystiq-match-timer-v1";
+const MATCH_TIMER_FULL_MS = 25 * 60 * 1000;
+let matchTimerRemainingMs = MATCH_TIMER_FULL_MS;
+let matchTimerDeadline = 0;
+let matchTimerRunning = false;
+let matchTimerInterval = null;
+const matchTimerDisplay = document.getElementById("matchTime");
+const matchTimerToggle = document.getElementById("matchTimerToggle");
+const matchTimerReset = document.getElementById("matchTimerReset");
+const matchRoundInput = document.getElementById("matchRound");
+function saveMatchTimerState(){
+  try {
+    const round = Math.max(1, Math.min(99, Number.parseInt(matchRoundInput.value, 10) || 1));
+    const remainingMs = matchTimerRunning ? Math.max(0, matchTimerDeadline - Date.now()) : matchTimerRemainingMs;
+    localStorage.setItem(MATCH_TIMER_STORAGE_KEY, JSON.stringify({round, running:matchTimerRunning, deadline:matchTimerRunning ? matchTimerDeadline : 0, remainingMs}));
+  } catch(e) {}
+}
+function renderMatchTimer(){
+  if(matchTimerRunning){
+    matchTimerRemainingMs = Math.max(0, matchTimerDeadline - Date.now());
+    if(matchTimerRemainingMs <= 0){
+      matchTimerRunning = false;
+      matchTimerDeadline = 0;
+      matchTimerRemainingMs = 0;
+      if(matchTimerInterval) clearInterval(matchTimerInterval);
+      matchTimerInterval = null;
+      saveMatchTimerState();
+    }
+  }
+  const totalSeconds = Math.ceil(matchTimerRemainingMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  matchTimerDisplay.textContent = `${String(minutes).padStart(2,"0")}:${String(seconds).padStart(2,"0")}`;
+  matchTimerDisplay.classList.toggle("warning", totalSeconds > 0 && totalSeconds <= 60);
+  matchTimerToggle.textContent = matchTimerRunning ? "一時停止" : "開始";
+  matchTimerToggle.className = "btn " + (matchTimerRunning ? "btn-secondary" : "btn-gold");
+}
+function toggleMatchTimer(){
+  if(matchTimerRunning){
+    matchTimerRemainingMs = Math.max(0, matchTimerDeadline - Date.now());
+    matchTimerRunning = false;
+    matchTimerDeadline = 0;
+    if(matchTimerInterval) clearInterval(matchTimerInterval);
+    matchTimerInterval = null;
+  } else {
+    if(matchTimerRemainingMs <= 0) matchTimerRemainingMs = MATCH_TIMER_FULL_MS;
+    matchTimerDeadline = Date.now() + matchTimerRemainingMs;
+    matchTimerRunning = true;
+    if(matchTimerInterval) clearInterval(matchTimerInterval);
+    matchTimerInterval = setInterval(renderMatchTimer, 200);
+  }
+  renderMatchTimer();
+  saveMatchTimerState();
+}
+function resetMatchTimer(){
+  matchTimerRunning = false;
+  matchTimerDeadline = 0;
+  matchTimerRemainingMs = MATCH_TIMER_FULL_MS;
+  if(matchTimerInterval) clearInterval(matchTimerInterval);
+  matchTimerInterval = null;
+  renderMatchTimer();
+  saveMatchTimerState();
+}
+function restoreMatchTimer(){
+  try {
+    const saved = JSON.parse(localStorage.getItem(MATCH_TIMER_STORAGE_KEY) || "null");
+    if(saved){
+      const round = Number.parseInt(saved.round, 10);
+      if(Number.isFinite(round)) matchRoundInput.value = String(Math.max(1, Math.min(99, round)));
+      if(saved.running && Number.isFinite(saved.deadline)){
+        matchTimerDeadline = saved.deadline;
+        matchTimerRemainingMs = Math.max(0, matchTimerDeadline - Date.now());
+        matchTimerRunning = matchTimerRemainingMs > 0;
+        if(matchTimerRunning) matchTimerInterval = setInterval(renderMatchTimer, 200);
+      } else if(Number.isFinite(saved.remainingMs)) {
+        matchTimerRemainingMs = Math.max(0, Math.min(MATCH_TIMER_FULL_MS, saved.remainingMs));
+      }
+    }
+  } catch(e) {}
+  renderMatchTimer();
+  saveMatchTimerState();
+}
+matchTimerToggle.addEventListener("click", toggleMatchTimer);
+matchTimerReset.addEventListener("click", resetMatchTimer);
+matchRoundInput.addEventListener("change", () => {
+  const round = Math.max(1, Math.min(99, Number.parseInt(matchRoundInput.value, 10) || 1));
+  matchRoundInput.value = String(round);
+  saveMatchTimerState();
+});
+restoreMatchTimer();
 let lastEv = 0, oldLeader = null, pdCache = null;
 async function refresh() {
   try {
